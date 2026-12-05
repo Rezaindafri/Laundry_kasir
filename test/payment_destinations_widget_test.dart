@@ -194,10 +194,10 @@ void main() {
     ], child: MaterialApp(home: TransactionDetailScreen(transaction: order))));
     await tester.pumpAndSettle();
     await tester.scrollUntilVisible(
-      find.text('Cetak Bon'), 250,
+      find.text('Bon Pelanggan'), 250,
       scrollable: find.byType(Scrollable).first,
     );
-    await tester.tap(find.text('Cetak Bon'));
+    await tester.tap(find.text('Bon Pelanggan'));
     await tester.pump();
     expect(find.text('Memproses...'), findsOneWidget);
     expect(find.text('Print bon'), findsNothing);

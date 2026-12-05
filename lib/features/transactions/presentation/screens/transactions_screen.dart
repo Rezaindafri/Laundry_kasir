@@ -30,6 +30,7 @@ import '../../../master_data/presentation/screens/customer_search_delegate.dart'
 import '../../../master_data/presentation/screens/service_search_delegate.dart';
 import '../../../printing/presentation/providers/printing_providers.dart';
 import '../../../printing/domain/entities/printer_device.dart';
+import '../../../printing/domain/entities/receipt_preferences.dart';
 import '../../../settings/domain/entities/laundry_settings.dart';
 import '../../../settings/presentation/providers/settings_providers.dart';
 import '../../../settings/presentation/providers/payment_destination_providers.dart';
@@ -1771,7 +1772,7 @@ class _TransactionDetailScreenState
           const SizedBox(height: 12),
           TransactionPaymentHistory(transaction: _transaction),
           const SizedBox(height: 12),
-          _PrintReceiptButton(transaction: _transaction),
+              TransactionReceiptButtons(transaction: _transaction),
           const SizedBox(height: 10),
           FilledButton.icon(
             onPressed: _transaction.customerPhone.isNotEmpty
@@ -2192,30 +2193,88 @@ class _CollectionSettlementScreenState
   }
 }
 
-class _PrintReceiptButton extends ConsumerWidget {
+class TransactionReceiptButtons extends ConsumerStatefulWidget {
   final TransactionEntity transaction;
-  const _PrintReceiptButton({required this.transaction});
+  const TransactionReceiptButtons({required this.transaction, super.key});
   @override
-  Widget build(BuildContext context, WidgetRef ref) {
+  ConsumerState<TransactionReceiptButtons> createState() =>
+      _TransactionReceiptButtonsState();
+}
+
+class _TransactionReceiptButtonsState
+    extends ConsumerState<TransactionReceiptButtons> {
+  ReceiptCopy? _activeCopy;
+  TransactionEntity get transaction => widget.transaction;
+
+  Future<void> _start(ReceiptCopy copy) async {
+    if (_activeCopy != null ||
+        !isCurrentPage(context) ||
+        ref.read(receiptPrintingProvider) ||
+        ref.read(receiptSharingProvider))
+      return;
+    setState(() => _activeCopy = copy);
+    try {
+      await _chooseReceiptAction(context, ref, copy);
+    } finally {
+      if (mounted) setState(() => _activeCopy = null);
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
     final isPrinting = ref.watch(receiptPrintingProvider);
     final isSharing = ref.watch(receiptSharingProvider);
-    final isBusy = isPrinting || isSharing;
-    return FilledButton.tonalIcon(
-      onPressed: isBusy ? null : () => _chooseReceiptAction(context, ref),
-      icon: isBusy
+    final processing = isPrinting || isSharing;
+    final isBusy = processing || _activeCopy != null;
+    Widget button(ReceiptCopy copy) => FilledButton.tonalIcon(
+      onPressed: isBusy ? null : () => _start(copy),
+      icon: processing && _activeCopy == copy
           ? const SizedBox(
               width: 18,
               height: 18,
               child: CircularProgressIndicator(strokeWidth: 2),
             )
-          : const Icon(Icons.print_outlined),
-      label: Text(isBusy ? 'Memproses...' : 'Cetak Bon'),
+          : Icon(
+              copy == ReceiptCopy.customer
+                  ? Icons.receipt_long_outlined
+                  : Icons.sell_outlined,
+            ),
+      label: Text(
+        processing && _activeCopy == copy ? 'Memproses...' : copy.printLabel,
+      ),
+    );
+    return LayoutBuilder(
+      builder: (context, constraints) {
+        if (constraints.maxWidth >= 360) {
+          return Row(
+            children: [
+              Expanded(child: button(ReceiptCopy.customer)),
+              const SizedBox(width: 8),
+              Expanded(child: button(ReceiptCopy.itemTag)),
+            ],
+          );
+        }
+        return Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            button(ReceiptCopy.customer),
+            const SizedBox(height: 8),
+            button(ReceiptCopy.itemTag),
+          ],
+        );
+      },
     );
   }
 
-  Future<void> _chooseReceiptAction(BuildContext context, WidgetRef ref) async {
-    if (!isCurrentPage(context) || ref.read(receiptPrintingProvider) ||
-        ref.read(receiptSharingProvider)) return;
+  Future<void> _chooseReceiptAction(
+    BuildContext context,
+    WidgetRef ref,
+    ReceiptCopy copy,
+  ) async {
+    if (!isCurrentPage(context) ||
+        ref.read(receiptPrintingProvider) ||
+        ref.read(receiptSharingProvider))
+      return;
     final preparing = ref.read(receiptSharingProvider.notifier);
     preparing.state = true;
     late final LaundrySettings settings;
@@ -2225,8 +2284,13 @@ class _PrintReceiptButton extends ConsumerWidget {
       settings = await ref.read(laundrySettingsProvider.future);
     } catch (_) {
       if (context.mounted) {
-        TopNotice.of(context).showTopNotice(const SnackBar(
-            content: Text('Pengaturan usaha belum dapat dimuat. Silakan coba lagi.')));
+        TopNotice.of(context).showTopNotice(
+          const SnackBar(
+            content: Text(
+              'Pengaturan usaha belum dapat dimuat. Silakan coba lagi.',
+            ),
+          ),
+        );
       }
       return;
     } finally {
@@ -2234,6 +2298,24 @@ class _PrintReceiptButton extends ConsumerWidget {
     }
     if (!isCurrentPage(context)) return;
     final canPrint = settings.defaultPrinter?.isNotEmpty ?? false;
+    if (copy == ReceiptCopy.itemTag) {
+      if (!canPrint) {
+        TopNotice.of(context).showTopNotice(
+          const SnackBar(
+            content: Text('Pilih printer di Pengaturan terlebih dahulu.'),
+          ),
+        );
+      } else {
+        await _printReceipt(
+          context,
+          ref,
+          settings.defaultPrinter!,
+          settings,
+          copy,
+        );
+      }
+      return;
+    }
     final canShareWhatsApp = WhatsAppLauncher.hasValidPhone(
       transaction.customerPhone,
     );
@@ -2244,16 +2326,18 @@ class _PrintReceiptButton extends ConsumerWidget {
           mainAxisSize: MainAxisSize.min,
           children: [
             const ListTile(
-              title: Text('Bon transaksi'),
+              title: Text('Bon pelanggan'),
               subtitle: Text('Pilih pengiriman bon'),
             ),
             ListTile(
               enabled: canPrint,
               leading: const Icon(Icons.print_outlined),
               title: const Text('Print bon'),
-              subtitle: Text(canPrint
-                  ? settings.defaultPrinterName ?? 'Printer aplikasi'
-                  : 'Pilih printer di Pengaturan'),
+              subtitle: Text(
+                canPrint
+                    ? settings.defaultPrinterName ?? 'Printer aplikasi'
+                    : 'Pilih printer di Pengaturan',
+              ),
               onTap: canPrint
                   ? () => Navigator.pop(sheetContext, _ReceiptAction.print)
                   : null,
@@ -2262,9 +2346,11 @@ class _PrintReceiptButton extends ConsumerWidget {
               enabled: canShareWhatsApp,
               leading: const Icon(Icons.image_outlined),
               title: const Text('Kirim bon ke WhatsApp'),
-              subtitle: Text(canShareWhatsApp
-                  ? 'Kirim foto struk'
-                  : 'Nomor WhatsApp belum valid'),
+              subtitle: Text(
+                canShareWhatsApp
+                    ? 'Kirim foto struk'
+                    : 'Nomor WhatsApp belum valid',
+              ),
               onTap: canShareWhatsApp
                   ? () => Navigator.pop(sheetContext, _ReceiptAction.whatsApp)
                   : null,
@@ -2282,6 +2368,7 @@ class _PrintReceiptButton extends ConsumerWidget {
           ref,
           settings.defaultPrinter ?? '',
           settings,
+          copy,
         );
         break;
       case _ReceiptAction.whatsApp:
@@ -2295,32 +2382,37 @@ class _PrintReceiptButton extends ConsumerWidget {
     WidgetRef ref,
     String mac,
     LaundrySettings? settings,
+    ReceiptCopy copy,
   ) async {
     try {
       await ref.read(printerDeviceServiceProvider).ensureReady();
     } on PrinterException catch (error) {
       if (context.mounted) {
-        TopNotice.of(context).showTopNotice(
-          SnackBar(content: Text(error.message)),
-        );
+        TopNotice.of(context)
+            .showTopNotice(SnackBar(content: Text(error.message)));
       }
       return;
     }
-    ref.read(receiptPrintingProvider.notifier).state = true;
+    if (!context.mounted) return;
+    final printing = ref.read(receiptPrintingProvider.notifier);
+    final service = ref.read(thermalReceiptServiceProvider);
+    printing.state = true;
     try {
-      final result = await ref.read(thermalReceiptServiceProvider).print(
-            transaction,
-            macAddress: mac,
-            businessName: settings?.businessName ?? 'CLEAN FRESH LAUNDRY',
-            paperSize: settings?.paperSize ?? '58 mm',
-          );
+      final result = await service.print(
+        transaction,
+        macAddress: mac,
+        businessName: settings?.businessName ?? 'CLEAN FRESH LAUNDRY',
+        businessPhone: settings?.phone ?? '',
+        paperSize: settings?.paperSize ?? '58 mm',
+        receiptPreferences:
+            settings?.preferencesFor(copy) ?? ReceiptPreferences.defaults,
+        receiptCopy: copy,
+      );
       if (!context.mounted) return;
       TopNotice.of(context).showTopNotice(
         SnackBar(
           content: Text(
-            result
-                ? 'Bon berhasil dikirim ke printer.'
-                : 'Printer tidak dapat dihubungkan. Pastikan printer menyala dan sudah dipasangkan.',
+            result ? '${copy.printLabel} berhasil dikirim ke printer.' : 'Printer tidak dapat dihubungkan. Pastikan printer menyala dan sudah dipasangkan.',
           ),
         ),
       );
@@ -2330,7 +2422,7 @@ class _PrintReceiptButton extends ConsumerWidget {
             .showTopNotice(SnackBar(content: Text(error.message)));
       }
     } finally {
-      ref.read(receiptPrintingProvider.notifier).state = false;
+      if (printing.mounted) printing.state = false;
     }
   }
 
@@ -2339,7 +2431,8 @@ class _PrintReceiptButton extends ConsumerWidget {
     WidgetRef ref,
     LaundrySettings? settings,
   ) async {
-    ref.read(receiptSharingProvider.notifier).state = true;
+    final sharing = ref.read(receiptSharingProvider.notifier);
+    sharing.state = true;
     try {
       final image = await ScreenshotController().captureFromWidget(
         Material(
@@ -2349,6 +2442,8 @@ class _PrintReceiptButton extends ConsumerWidget {
               transaction: transaction,
               businessName: settings?.businessName ?? 'CLEAN FRESH LAUNDRY',
               businessPhone: settings?.phone ?? '',
+              receiptPreferences:
+                  settings?.receiptPreferences ?? ReceiptPreferences.defaults,
             ),
           ),
         ),
@@ -2379,11 +2474,12 @@ class _PrintReceiptButton extends ConsumerWidget {
       if (context.mounted) {
         TopNotice.of(context).showTopNotice(
           const SnackBar(
-              content: Text('Bon gambar gagal dibuat untuk dibagikan.')),
+            content: Text('Bon gambar gagal dibuat untuk dibagikan.'),
+          ),
         );
       }
     } finally {
-      ref.read(receiptSharingProvider.notifier).state = false;
+      if (sharing.mounted) sharing.state = false;
     }
   }
 }
@@ -2394,11 +2490,17 @@ class ReceiptImage extends StatelessWidget {
   final TransactionEntity transaction;
   final String businessName;
   final String businessPhone;
+  final DateTime? printedAt;
+  final ReceiptPreferences receiptPreferences;
+  final ReceiptCopy receiptCopy;
 
   const ReceiptImage({
     required this.transaction,
     required this.businessName,
     required this.businessPhone,
+    this.printedAt,
+    this.receiptPreferences = ReceiptPreferences.defaults,
+    this.receiptCopy = ReceiptCopy.customer,
   });
 
   static final _currency = NumberFormat.currency(
@@ -2409,118 +2511,199 @@ class ReceiptImage extends StatelessWidget {
   static final _dateTime = DateFormat('dd MMM yyyy, HH:mm', 'id_ID');
 
   @override
-  Widget build(BuildContext context) => Container(
-        width: 420,
-        padding: const EdgeInsets.symmetric(horizontal: 18, vertical: 12),
-        color: Colors.white,
-        child: DefaultTextStyle(
-          style: const TextStyle(
-              color: Colors.black87, fontSize: 14, fontFamily: 'monospace'),
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            children: [
-              Text(
-                businessName,
-                textAlign: TextAlign.center,
-                style: const TextStyle(
-                  color: Colors.black,
-                fontSize: 20,
-                  fontWeight: FontWeight.bold,
+  Widget build(BuildContext context) {
+    bool show(ReceiptField field) => receiptPreferences.includes(field);
+    final sections = <List<Widget>>[];
+    final identity = <Widget>[
+      if (show(ReceiptField.customerName))
+        Text(
+          transaction.customerName,
+          style: const TextStyle(fontSize: 20, fontWeight: FontWeight.bold),
+        ),
+      if (show(ReceiptField.invoice))
+        Text(transaction.invoice,
+            style: const TextStyle(fontSize: 14, fontWeight: FontWeight.normal)),
+      if (show(ReceiptField.customerPhone) &&
+          transaction.customerPhone.trim().isNotEmpty)
+        Text(transaction.customerPhone),
+    ];
+    final header = <Widget>[
+      if (receiptCopy == ReceiptCopy.itemTag)
+        const Text(
+          'PENANDA BARANG',
+          textAlign: TextAlign.center,
+          style: TextStyle(fontWeight: FontWeight.bold),
+        ),
+      if (show(ReceiptField.outlet))
+        Text(
+          businessName,
+          textAlign: TextAlign.center,
+          style: const TextStyle(fontSize: 24, fontWeight: FontWeight.bold),
+        ),
+      if (show(ReceiptField.outletPhone) && businessPhone.trim().isNotEmpty)
+        Text(businessPhone, textAlign: TextAlign.center),
+      if (show(ReceiptField.qr))
+        Row(
+          mainAxisAlignment: identity.isEmpty
+              ? MainAxisAlignment.center
+              : MainAxisAlignment.start,
+          crossAxisAlignment: CrossAxisAlignment.center,
+          children: [
+            QrImageView(
+              data: transaction.invoice,
+              size: 184,
+              semanticsLabel: 'Kode transaksi ${transaction.invoice}',
+              backgroundColor: Colors.white,
+              padding: const EdgeInsets.all(24),
+            ),
+            if (identity.isNotEmpty) ...[
+              const SizedBox(width: 12),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: identity,
                 ),
               ),
-              if (businessPhone.trim().isNotEmpty) ...[
-                const SizedBox(height: 4),
-                Text(businessPhone, textAlign: TextAlign.center),
-              ],
-              const Padding(
-                padding: EdgeInsets.symmetric(vertical: 6),
-                child: Divider(color: Colors.black54),
-              ),
-              Row(crossAxisAlignment: CrossAxisAlignment.center, children: [
-                QrImageView(data: transaction.invoice, size: 148,
-                    semanticsLabel: 'Kode transaksi ${transaction.invoice}',
-                    backgroundColor: Colors.white, padding: const EdgeInsets.all(20)),
-                const SizedBox(width: 12),
-                Expanded(child: Column(crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      Text(transaction.customerName,
-                          style: const TextStyle(fontSize: 18, fontWeight: FontWeight.bold)),
-                      if (transaction.customerPhone.trim().isNotEmpty)
-                        Text(transaction.customerPhone),
-                    ])),
-              ]),
-              Text(
-                transaction.invoice,
-                textAlign: TextAlign.left,
-                style: const TextStyle(fontWeight: FontWeight.bold),
-              ),
-              const Padding(
-                padding: EdgeInsets.symmetric(vertical: 6),
-                child: Divider(color: Colors.black54),
-              ),
-              _ReceiptLine(
-                label: 'Tanggal masuk',
-                value:
-                    '${_dateTime.format(BusinessTime.wallTime(transaction.createdAt))} WIB',
-              ),
-              _ReceiptLine(
-                label: 'Estimasi terakhir',
-                value: transaction.hasEstimatedFinish
-                    ? '${_dateTime.format(BusinessTime.wallTime(transaction.estimatedFinishAt))} WIB'
-                    : 'Tanpa estimasi',
-              ),
-              const SizedBox(height: 6),
-              const Text('Layanan', style: TextStyle(fontWeight: FontWeight.bold)),
-              for (final line in transaction.serviceLines) ...[
-                const SizedBox(height: 6),
-                _ReceiptLine(
-                    label: line.name,
-                    small: true,
-                    value: line.estimatedFinishAt == null
-                        ? (line.hasKnownTiming
-                            ? 'Tanpa estimasi'
-                            : 'Estimasi tidak tersedia')
-                        : '${DateFormat('dd/MM HH:mm', 'id_ID').format(BusinessTime.wallTime(line.estimatedFinishAt!))} WIB'),
-                _ReceiptLine(
-                    label: '${line.quantity} ${line.unit}',
-                    value: _currency.format(line.subtotal)),
-                if (line.isCollected)
-                  const Text('Sudah diambil', style: TextStyle(fontSize: 11)),
-              ],
-              const Padding(
-                padding: EdgeInsets.symmetric(vertical: 10),
-                child: Divider(color: Colors.black54),
-              ),
-              _ReceiptLine(
-                label: 'Total',
-                value: _currency.format(transaction.total),
-                emphasis: true,
-              ),
-              _ReceiptLine(
-                label: 'Sudah dibayar',
-                value: _currency.format(transaction.paidAmount),
-              ),
-              _ReceiptLine(
-                  label: 'Sisa tagihan',
-                  value: _currency.format(transaction.remainingPayment
-                      .clamp(0, transaction.total))),
-              _ReceiptLine(
-                label: 'Status pembayaran',
-                value: transaction.paymentStatus.label,
-              ),
-              const Padding(
-                padding: EdgeInsets.symmetric(vertical: 6),
-                child: Divider(color: Colors.black54),
-              ),
-              const Text(
-                '${ReceiptText.collectionPaymentNote}\nTerima kasih.',
-                textAlign: TextAlign.center,
-              ),
             ],
+          ],
+        )
+      else
+        ...identity,
+    ];
+    if (header.isNotEmpty) sections.add(header);
+
+    final dates = <Widget>[
+      if (show(ReceiptField.enteredAt))
+        _ReceiptLine(
+          label: 'Masuk',
+          value:
+              '${_dateTime.format(BusinessTime.wallTime(transaction.createdAt))} WIB',
+        ),
+      if (show(ReceiptField.estimatedFinish))
+        _ReceiptLine(
+          label: 'Est. Akhir',
+          value: transaction.hasEstimatedFinish
+              ? '${_dateTime.format(BusinessTime.wallTime(transaction.estimatedFinishAt))} WIB'
+              : 'Tanpa estimasi',
+        ),
+      if (show(ReceiptField.printedAt))
+        _ReceiptLine(
+          label: 'Dicetak',
+          value:
+              '${_dateTime.format(BusinessTime.wallTime(printedAt ?? DateTime.now()))} WIB',
+        ),
+    ];
+    if (dates.isNotEmpty) sections.add(dates);
+    if (show(ReceiptField.services)) {
+      sections.add([
+        const Text('Layanan', style: TextStyle(fontWeight: FontWeight.bold)),
+        for (final line in transaction.serviceLines) ...[
+          const SizedBox(height: 6),
+          Text(
+            line.name,
+            style: const TextStyle(fontSize: 18, fontWeight: FontWeight.bold),
+          ),
+          Text(
+            ReceiptText.serviceCalculation(
+              quantity: line.quantity,
+              unit: line.unit,
+              unitPrice: line.unitPrice,
+            ),
+          ),
+          if (line.expressFee > 0)
+            _ReceiptLine(
+              label: 'Express (termasuk)',
+              value: _currency.format(line.expressFee),
+            ),
+          _ReceiptLine(
+            label: 'Subtotal',
+            value: _currency.format(line.subtotal),
+          ),
+          _ReceiptLine(
+            label: 'Est. selesai',
+            value: line.estimatedFinishAt == null
+                ? (line.hasKnownTiming
+                      ? 'Tanpa estimasi'
+                      : 'Estimasi tidak tersedia')
+                : '${DateFormat('dd/MM HH:mm', 'id_ID').format(BusinessTime.wallTime(line.estimatedFinishAt!))} WIB',
+          ),
+          if (show(ReceiptField.serviceStatus))
+            Text('Status: ${line.status.label}'),
+        ],
+      ]);
+    }
+    if (show(ReceiptField.notes) &&
+        (transaction.notes?.trim().isNotEmpty ?? false)) {
+      sections.add([
+        const Text('Catatan', style: TextStyle(fontWeight: FontWeight.bold)),
+        Text(transaction.notes!.trim()),
+      ]);
+    }
+    final payment = <Widget>[
+      if (show(ReceiptField.total))
+        _ReceiptLine(
+          label: 'Total',
+          value: _currency.format(transaction.total),
+          emphasis: true,
+        ),
+      if (show(ReceiptField.paymentStatus))
+        Text(
+          transaction.paymentStatus.label.toUpperCase(),
+          textAlign: TextAlign.right,
+          style: const TextStyle(fontWeight: FontWeight.bold),
+        ),
+      if (show(ReceiptField.paidAmount))
+        _ReceiptLine(
+          label: 'Sudah dibayar',
+          value: _currency.format(transaction.paidAmount),
+        ),
+      if (show(ReceiptField.remainingPayment))
+        _ReceiptLine(
+          label: 'Sisa tagihan',
+          value: _currency.format(
+            transaction.remainingPayment.clamp(0, transaction.total),
           ),
         ),
-      );
+      if (show(ReceiptField.paymentMethod))
+        _ReceiptLine(label: 'Metode', value: transaction.paymentMethod.label),
+    ];
+    if (payment.isNotEmpty) sections.add(payment);
+    if (show(ReceiptField.footer)) {
+      sections.add([
+        const Text(
+          '${ReceiptText.collectionPaymentNote}\nTerima kasih.',
+          textAlign: TextAlign.center,
+        ),
+      ]);
+    }
+
+    return Container(
+      width: 420,
+      padding: const EdgeInsets.symmetric(horizontal: 18, vertical: 12),
+      color: Colors.white,
+      child: DefaultTextStyle(
+        style: const TextStyle(
+          color: Colors.black,
+          fontSize: 16,
+          fontFamily: 'monospace',
+        ),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            for (var index = 0; index < sections.length; index++) ...[
+              if (index > 0)
+                const Padding(
+                  padding: EdgeInsets.symmetric(vertical: 6),
+                  child: Divider(color: Colors.black54),
+                ),
+              ...sections[index],
+            ],
+          ],
+        ),
+      ),
+    );
+  }
 }
 
 class _ReceiptLine extends StatelessWidget {
@@ -2528,37 +2711,30 @@ class _ReceiptLine extends StatelessWidget {
   final String value;
   final bool emphasis;
 
-  final bool small;
-
   const _ReceiptLine({
     required this.label,
     required this.value,
     this.emphasis = false,
-    this.small = false,
   });
 
   @override
   Widget build(BuildContext context) => Padding(
-        padding: const EdgeInsets.symmetric(vertical: 3),
-        child: Row(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Expanded(
-                child: Text(label,
-                    style: small ? const TextStyle(fontSize: 11) : null)),
-            const SizedBox(width: 12),
-            Expanded(
-              child: Text(
-                value,
-                textAlign: TextAlign.right,
-                style: emphasis
-                    ? const TextStyle(fontWeight: FontWeight.bold)
-                    : small
-                        ? const TextStyle(fontSize: 11)
-                        : null,
-              ),
-            ),
-          ],
+    padding: const EdgeInsets.symmetric(vertical: 3),
+    child: Row(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Expanded(child: Text(label)),
+        const SizedBox(width: 12),
+        Expanded(
+          child: Text(
+            value,
+            textAlign: TextAlign.right,
+            style: emphasis
+                ? const TextStyle(fontSize: 18, fontWeight: FontWeight.bold)
+                : null,
+          ),
         ),
-      );
+      ],
+    ),
+  );
 }

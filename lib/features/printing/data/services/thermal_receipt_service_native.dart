@@ -5,6 +5,7 @@ import 'package:print_bluetooth_thermal/print_bluetooth_thermal.dart';
 import 'printer_device_service_native.dart';
 import 'thermal_receipt_header.dart';
 import '../../domain/entities/printer_device.dart';
+import '../../domain/entities/receipt_preferences.dart';
 import '../../../transactions/domain/entities/transaction_entity.dart';
 import '../../../../core/utils/business_time.dart';
 import '../../../../core/utils/receipt_text.dart';
@@ -15,6 +16,7 @@ class ThermalReceiptService {
 
   final PrinterDeviceService _printerDeviceService;
   bool _isPrinting = false;
+  static const footerFeedLines = 3;
   static final _currency = NumberFormat.currency(
     locale: 'id_ID',
     symbol: 'Rp',
@@ -43,128 +45,201 @@ class ThermalReceiptService {
   Future<List<int>> buildReceipt(
     TransactionEntity transaction, {
     String businessName = 'CLEAN FRESH LAUNDRY',
+    String businessPhone = '',
     String paperSize = '58 mm',
+    DateTime? printedAt,
+    ReceiptPreferences receiptPreferences = ReceiptPreferences.defaults,
+    ReceiptCopy receiptCopy = ReceiptCopy.customer,
   }) async {
+    if (!receiptPreferences.hasPrintableContent) {
+      throw const PrinterException(
+          'Pilih informasi bon di Pengaturan Pencetakan.');
+    }
     final profile = await CapabilityProfile.load();
     final generator = Generator(
       paperSize == '80 mm' ? PaperSize.mm80 : PaperSize.mm58,
       profile,
     );
-    final bytes = <int>[];
-    bytes.addAll(generator.reset());
-    bytes.addAll(
-      generator.text(
-        businessName,
-        styles: const PosStyles(
-          align: PosAlign.center,
-          bold: true,
-        ),
-      ),
-    );
-    bytes.addAll(await buildThermalReceiptHeader(
-      invoice: transaction.invoice,
-      customerName: transaction.customerName,
-      customerPhone: transaction.customerPhone,
-      width: paperSize == '80 mm' ? 576 : 384,
-    ));
-    bytes.addAll(generator.text(transaction.invoice,
-        styles: const PosStyles(bold: true)));
-    bytes.addAll(generator.hr());
-    bytes.addAll(
-      generator.row([
-        PosColumn(text: 'Masuk', width: 6),
-        PosColumn(
-          text: _dateTime.format(BusinessTime.wallTime(transaction.createdAt)),
-          width: 6,
-          styles: const PosStyles(align: PosAlign.right),
-        ),
-      ]),
-    );
-    bytes.addAll(
-      generator.row([
-        PosColumn(text: 'Estimasi', width: 6),
-        PosColumn(
-          text: transaction.hasEstimatedFinish
-              ? _dateTime
-                  .format(BusinessTime.wallTime(transaction.estimatedFinishAt))
-              : 'Tanpa estimasi',
-          width: 6,
-          styles: const PosStyles(align: PosAlign.right),
-        ),
-      ]),
-    );
-    bytes.addAll(generator.text('Waktu: WIB',
-        styles: const PosStyles(fontType: PosFontType.fontB)));
-    bytes.addAll(generator.hr());
-    bytes
-        .addAll(generator.text('Layanan', styles: const PosStyles(bold: true)));
-    for (final line in transaction.serviceLines) {
-      bytes.addAll(
-          generator.text(line.name, styles: const PosStyles(bold: true)));
-      bytes.addAll(generator.row([
-        PosColumn(text: '${line.quantity} ${line.unit}', width: 5),
-        PosColumn(
-            text: _currency.format(line.subtotal),
-            width: 7,
-            styles: const PosStyles(align: PosAlign.right)),
-      ]));
-      bytes.addAll(generator.text(
-          line.estimatedFinishAt == null
-              ? (line.hasKnownTiming
-                  ? 'Tanpa estimasi'
-                  : 'Estimasi tidak tersedia')
-              : 'Est. ${_dateTime.format(BusinessTime.wallTime(line.estimatedFinishAt!))} WIB',
-          styles: const PosStyles(fontType: PosFontType.fontB)));
-      if (line.isCollected)
-        bytes.addAll(generator.text('Sudah diambil',
-            styles: const PosStyles(fontType: PosFontType.fontB)));
+    final bytes = <int>[...generator.reset()];
+    // Font B would persist on later rows; always restore normal printer text.
+    bytes.addAll(generator.setGlobalFont(PosFontType.fontA));
+    bool show(ReceiptField field) => receiptPreferences.includes(field);
+    var hasSection = false;
+    void beginSection() {
+      if (hasSection) bytes.addAll(generator.hr());
+      hasSection = true;
     }
-    bytes.addAll(generator.hr());
-    bytes.addAll(
-      generator.row([
-        PosColumn(text: 'Total', width: 5, styles: const PosStyles(bold: true)),
+
+    void amountRow(String label, int amount, {bool emphasis = false}) {
+      final height = emphasis ? PosTextSize.size2 : PosTextSize.size1;
+      bytes.addAll(generator.row([
         PosColumn(
-          text: _currency.format(transaction.total),
-          width: 7,
-          styles: const PosStyles(align: PosAlign.right, bold: true),
-        ),
-      ]),
-    );
-    bytes.addAll(
-      generator.row([
-        PosColumn(text: 'Status', width: 5),
+            text: label,
+            width: 5,
+            styles: PosStyles(bold: emphasis, height: height)),
         PosColumn(
-          text: transaction.paymentStatus.label.toUpperCase(),
-          width: 7,
-          styles: const PosStyles(align: PosAlign.right, bold: true),
-        ),
-      ]),
-    );
-    bytes.addAll(generator.row([
-      PosColumn(text: 'Dibayar', width: 5),
-      PosColumn(
-          text: _currency.format(transaction.paidAmount),
-          width: 7,
-          styles: const PosStyles(align: PosAlign.right)),
-    ]));
-    bytes.addAll(generator.row([
-      PosColumn(text: 'Sisa', width: 5),
-      PosColumn(
-          text: _currency
-              .format(transaction.remainingPayment.clamp(0, transaction.total)),
-          width: 7,
-          styles: const PosStyles(align: PosAlign.right)),
-    ]));
-    bytes.addAll(generator.hr());
+            text: _currency.format(amount),
+            width: 7,
+            styles: PosStyles(
+                align: PosAlign.right, bold: emphasis, height: height)),
+      ]));
+    }
+
+    final hasCustomerName = show(ReceiptField.customerName);
+    final hasCustomerPhone = show(ReceiptField.customerPhone) &&
+        transaction.customerPhone.trim().isNotEmpty;
+    final hasOutletPhone =
+        show(ReceiptField.outletPhone) && businessPhone.trim().isNotEmpty;
+    if (receiptCopy == ReceiptCopy.itemTag ||
+        show(ReceiptField.outlet) ||
+        show(ReceiptField.qr) ||
+        hasCustomerName ||
+        hasCustomerPhone ||
+        hasOutletPhone ||
+        show(ReceiptField.invoice)) {
+      beginSection();
+      if (receiptCopy == ReceiptCopy.itemTag) {
+        bytes.addAll(generator.text('PENANDA BARANG',
+            styles: const PosStyles(align: PosAlign.center, bold: true)));
+      }
+      if (show(ReceiptField.outlet)) {
+        bytes.addAll(generator.text(businessName,
+            styles: const PosStyles(
+              align: PosAlign.center,
+              bold: true,
+              height: PosTextSize.size2,
+              width: PosTextSize.size2,
+            )));
+      }
+      if (hasOutletPhone) {
+        bytes.addAll(generator.text(businessPhone.trim(),
+            styles: const PosStyles(align: PosAlign.center)));
+      }
+      if (show(ReceiptField.qr)) {
+        bytes.addAll(await buildThermalReceiptHeader(
+          generator: generator,
+          invoice: transaction.invoice,
+          customerName: hasCustomerName ? transaction.customerName : '',
+          customerPhone: hasCustomerPhone ? transaction.customerPhone : '',
+          width: paperSize == '80 mm' ? 576 : 384,
+          showInvoice: show(ReceiptField.invoice),
+        ));
+      } else {
+        if (hasCustomerName) {
+          bytes.addAll(generator.text(transaction.customerName,
+              styles: const PosStyles(bold: true, height: PosTextSize.size2)));
+        }
+        if (show(ReceiptField.invoice)) {
+          bytes.addAll(generator.text(transaction.invoice));
+        }
+        if (hasCustomerPhone)
+          bytes.addAll(generator.text(transaction.customerPhone));
+      }
+    }
+
+    if (show(ReceiptField.enteredAt) ||
+        show(ReceiptField.estimatedFinish) ||
+        show(ReceiptField.printedAt)) {
+      beginSection();
+      if (show(ReceiptField.enteredAt)) {
+        bytes.addAll(generator.text(
+            'Masuk: ${_dateTime.format(BusinessTime.wallTime(transaction.createdAt))} WIB'));
+      }
+      if (show(ReceiptField.estimatedFinish)) {
+        final estimate = transaction.hasEstimatedFinish
+            ? '${_dateTime.format(BusinessTime.wallTime(transaction.estimatedFinishAt))} WIB'
+            : 'Tanpa estimasi';
+        bytes.addAll(generator.text('Est. akhir: $estimate'));
+      }
+      if (show(ReceiptField.printedAt)) {
+        bytes.addAll(generator.text(
+            'Dicetak: ${_dateTime.format(BusinessTime.wallTime(printedAt ?? DateTime.now()))} WIB'));
+      }
+    }
+
+    if (show(ReceiptField.services)) {
+      beginSection();
+      bytes.addAll(generator.text('RINCIAN LAYANAN',
+          styles: const PosStyles(bold: true)));
+      for (final line in transaction.serviceLines) {
+        bytes.addAll(generator.text(line.name,
+            styles: const PosStyles(bold: true, height: PosTextSize.size2)));
+        bytes.addAll(generator.text(ReceiptText.serviceCalculation(
+            quantity: line.quantity,
+            unit: line.unit,
+            unitPrice: line.unitPrice)));
+        if (line.expressFee > 0) {
+          bytes.addAll(generator
+              .text('Express termasuk: ${_currency.format(line.expressFee)}'));
+        }
+        bytes.addAll(generator.row([
+          PosColumn(text: 'Subtotal', width: 4),
+          PosColumn(
+              text: _currency.format(line.subtotal),
+              width: 8,
+              styles: const PosStyles(align: PosAlign.right)),
+        ]));
+        bytes.addAll(generator.text(line.estimatedFinishAt == null
+            ? (line.hasKnownTiming
+                ? 'Tanpa estimasi'
+                : 'Estimasi tidak tersedia')
+            : 'Est. ${_dateTime.format(BusinessTime.wallTime(line.estimatedFinishAt!))} WIB'));
+        if (show(ReceiptField.serviceStatus)) {
+          bytes.addAll(generator.text('Status: ${line.status.label}'));
+        }
+      }
+    }
+
+    final notes = transaction.notes?.trim() ?? '';
+    if (show(ReceiptField.notes) && notes.isNotEmpty) {
+      beginSection();
+      bytes.addAll(
+          generator.text('Catatan', styles: const PosStyles(bold: true)));
+      bytes.addAll(generator.text(notes));
+    }
+    if ([
+      ReceiptField.total,
+      ReceiptField.paymentStatus,
+      ReceiptField.paidAmount,
+      ReceiptField.remainingPayment,
+      ReceiptField.paymentMethod
+    ].any(show)) {
+      beginSection();
+      if (show(ReceiptField.total))
+        amountRow('Total', transaction.total, emphasis: true);
+      if (show(ReceiptField.paymentStatus)) {
+        bytes.addAll(generator.text(
+            transaction.paymentStatus.label.toUpperCase(),
+            styles: const PosStyles(align: PosAlign.right, bold: true)));
+      }
+      if (show(ReceiptField.paidAmount))
+        amountRow('Dibayar', transaction.paidAmount);
+      if (show(ReceiptField.remainingPayment)) {
+        amountRow('Sisa',
+            transaction.remainingPayment.clamp(0, transaction.total).toInt());
+      }
+      if (show(ReceiptField.paymentMethod)) {
+        bytes.addAll(generator.row([
+          PosColumn(text: 'Metode', width: 5),
+          PosColumn(
+              text: transaction.paymentMethod.label,
+              width: 7,
+              styles: const PosStyles(align: PosAlign.right)),
+        ]));
+      }
+    }
+    if (show(ReceiptField.footer)) {
+      beginSection();
+      bytes.addAll(generator.text(ReceiptText.thermalCollectionPaymentNote,
+          styles: const PosStyles(align: PosAlign.center)));
+      bytes.addAll(generator.text('Terima kasih.',
+          styles: const PosStyles(align: PosAlign.center)));
+    }
+    // Clear the tear/cut edge without adding the five hidden lines from cut().
+    // Reset double-height text so the three footer lines have consistent height.
     bytes.addAll(
-      generator.text(
-        ReceiptText.thermalCollectionPaymentNote,
-        styles: const PosStyles(align: PosAlign.center),
-      ),
-    );
-    // cut() from esc_pos_utils_plus inserts FIVE empty lines, in addition to
-    // the former feed(3). Send a cutter command without that hidden padding.
-    bytes.addAll(generator.feed(1));
+        generator.setStyles(const PosStyles(fontType: PosFontType.fontA)));
+    bytes.addAll(generator.feed(footerFeedLines));
     bytes.addAll([0x1d, 0x56, 0x00]);
     return bytes;
   }
@@ -173,7 +248,10 @@ class ThermalReceiptService {
     TransactionEntity transaction, {
     required String macAddress,
     String businessName = 'CLEAN FRESH LAUNDRY',
+    String businessPhone = '',
     String paperSize = '58 mm',
+    ReceiptPreferences receiptPreferences = ReceiptPreferences.defaults,
+    ReceiptCopy receiptCopy = ReceiptCopy.customer,
   }) async {
     if (_isPrinting) {
       throw const PrinterException(
@@ -196,7 +274,10 @@ class ThermalReceiptService {
       final bytes = await buildReceipt(
         transaction,
         businessName: businessName,
+        businessPhone: businessPhone,
         paperSize: paperSize,
+        receiptPreferences: receiptPreferences,
+        receiptCopy: receiptCopy,
       );
 
       // The plugin returns false when connect() is called while an old output

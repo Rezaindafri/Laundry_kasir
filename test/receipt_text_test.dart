@@ -8,6 +8,18 @@ import 'package:laundry_management_system/core/utils/whatsapp_receipt_launcher.d
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
 
+  test('service calculation keeps the quantity, unit and complete unit price',
+      () {
+    expect(
+        ReceiptText.serviceCalculation(
+            quantity: 5, unit: 'kg', unitPrice: 20000),
+        '5 kg x Rp20.000');
+    expect(
+        ReceiptText.serviceCalculation(
+            quantity: 2.75, unit: 'kg', unitPrice: 1234567),
+        '2,75 kg x Rp1.234.567');
+  });
+
   test('thermal footer keeps the same wording within 58 mm line widths', () {
     final lines = ReceiptText.thermalCollectionPaymentNote.split('\n');
     expect(lines.every((line) => line.length <= 32), isTrue);

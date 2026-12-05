@@ -55,6 +55,8 @@ class LaundrySettingsNotifier extends AsyncNotifier<LaundrySettings> {
         paperSize: device.paperSize,
         defaultPrinter: device.defaultPrinter,
         defaultPrinterName: device.defaultPrinterName,
+        receiptPreferences: device.receiptPreferences,
+        itemReceiptPreferences: device.itemReceiptPreferences,
       );
 
   Future<void> refresh() async {
@@ -108,7 +110,9 @@ class LaundrySettingsNotifier extends AsyncNotifier<LaundrySettings> {
 
   Future<void> saveDeviceSettings(LaundrySettings value) async {
     final ownerScopeId = ref.read(currentOperationalOwnerScopeIdProvider);
-    await ref.read(settingsRepositoryProvider).saveDeviceSettings(value);
+    await ref
+        .read(settingsRepositoryProvider)
+        .saveDeviceSettings(value, ownerId: ownerScopeId);
     if (ownerScopeId != ref.read(currentOperationalOwnerScopeIdProvider)) {
       return;
     }

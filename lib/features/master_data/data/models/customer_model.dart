@@ -1,3 +1,4 @@
+import '../../../../core/utils/customer_phone.dart';
 import '../../domain/entities/customer_entity.dart';
 
 class CustomerModel {
@@ -40,8 +41,9 @@ class CustomerModel {
 
   static Map<String, dynamic> toRequest(CustomerEntity entity) => {
         'name': entity.name,
-        'phone':
-            entity.phone?.trim().isEmpty ?? true ? null : entity.phone?.trim(),
+        'phone': entity.phone?.trim().isEmpty ?? true
+            ? null
+            : CustomerPhone.normalize(entity.phone) ?? entity.phone?.trim(),
         'address': entity.address?.trim().isEmpty ?? true
             ? null
             : entity.address?.trim(),

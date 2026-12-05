@@ -1,3 +1,5 @@
+import 'customer_phone.dart';
+
 /// Kumpulan validator reusable untuk Form/TextFormField di seluruh fitur.
 abstract class Validators {
   Validators._();
@@ -11,8 +13,7 @@ abstract class Validators {
 
   static String? phone(String? value) {
     if (value == null || value.trim().isEmpty) return 'Nomor HP wajib diisi';
-    final pattern = RegExp(r'^(\+62|62|0)8[1-9][0-9]{6,10}$');
-    if (!pattern.hasMatch(value.trim())) {
+    if (CustomerPhone.normalize(value) == null) {
       return 'Format nomor HP tidak valid';
     }
     return null;

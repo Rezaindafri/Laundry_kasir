@@ -12,4 +12,6 @@ abstract class StorageKeys {
   static const String rememberLogin = 'remember_login';
   static const String rememberLoginExpiresAt = 'remember_login_expires_at';
   static const String defaultPrinterName = 'default_printer_name';
+  static const String receiptPreferences = 'receipt_preferences';
+  static const String itemReceiptPreferences = 'item_receipt_preferences';
 }

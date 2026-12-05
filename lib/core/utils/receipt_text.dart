@@ -15,6 +15,14 @@ abstract class ReceiptText {
     symbol: 'Rp',
     decimalDigits: 0,
   );
+  static final _quantity = NumberFormat('0.##########', 'id_ID');
+
+  static String serviceCalculation({
+    required num quantity,
+    required String unit,
+    required int unitPrice,
+  }) =>
+      '${_quantity.format(quantity)} $unit x ${_currency.format(unitPrice)}';
 
   static String whatsAppCaption({
     required String customerName,

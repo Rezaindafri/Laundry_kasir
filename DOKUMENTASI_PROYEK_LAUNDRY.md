@@ -1,6 +1,6 @@
 # Dokumentasi Proyek KarsaOne
 
-Pembaruan: **11 Oktober 2026**, berdasarkan kode Flutter/Laravel, pengujian menyeluruh backend/Flutter serta migrasi tambahan tujuan pembayaran pada tanggal tersebut. Nama file historis dipertahankan agar tautan lama tetap berlaku.
+Pembaruan: **21 November 2026**. Tahap terbaru menata kode di bawah nama pelanggan, memisahkan dua jenis cetakan, menyesuaikan footer dan memverifikasi 248 tes Flutter; pengujian Laravel/migrasi sebelumnya tetap dijelaskan menurut tanggal masing-masing. Nama file historis dipertahankan agar tautan lama tetap berlaku.
 
 ## 1. Produk dan batas cakupan
 
@@ -225,6 +225,8 @@ Settings:
 - Setting → Tujuan pembayaran: Owner menambah/mengubah/menonaktifkan QRIS atau beberapa rekening. Nomor rekening memakai encrypted cast Laravel pada kolom TEXT; tidak tersimpan di preferences Flutter dan tidak masuk audit/log request. Gambar QRIS disimpan privat pada disk `proofs/payment-qris`, dibatasi JPG/PNG/WebP, 2 MB, maksimal 2048 × 2048. Kasir hanya membaca tujuan aktif milik kelompoknya; Super Owner tidak memperoleh fitur operasional ini.
 - Tujuan tidak dihapus agar ledger historis tetap terhubung. Label historis pembayaran dipertahankan saat nama/rekening diubah. `APP_KEY` harus disimpan privat dan dibackup aman; jangan menjalankan key regeneration sembarangan. Enkripsi penyimpanan tidak menggantikan HTTPS.
 - Printer/default MAC/ukuran kertas adalah preferensi perangkat, bukan konfigurasi global server.
+- Ikon pensil di bagian Printer membuka Pengaturan Pencetakan untuk Owner/Kasir. Mendukung thermal Bluetooth ESC/POS dan 58/80 mm; pilihan isi bon tersimpan dengan key owner pada perangkat tersebut. Perubahan bon tidak mengirim perubahan informasi usaha ke Laravel dan belum tersinkron antarperangkat. Back pada draft meminta konfirmasi, penyimpanan dikunci sementara dan kegagalan ditampilkan melalui banner atas.
+- Tab Pelanggan/Kasir memakai gaya pemilih Kelola Struktur Akun tanpa mengubah role/izin akun. Keduanya menawarkan pilihan isi yang sama dengan draft dan key penyimpanan terpisah. Pemulihan default hanya berlaku pada tab aktif; simpan memvalidasi keduanya dan Back mendeteksi perubahan pada tab lain. Preferensi pelanggan lama dipertahankan. Printer/kertas tetap bersama karena milik perangkat fisik.
 - Super Owner memakai settings akun/sistem, bukan printer/informasi usaha pribadinya.
 - Backup v2 owner_configuration_backup berisi konfigurasi usaha, **bukan** database/akun/password/pelanggan/transaksi.
 - Backup konfigurasi tersebut juga belum mencakup tujuan pembayaran dan gambar QRIS. Backup server harus mencakup database/file privat dan kunci enkripsi yang dilindungi, bukan hanya ekspor konfigurasi UI.
@@ -245,9 +247,9 @@ Riwayat:
 
 Bon ESC/POS atau gambar. WhatsApp aktif jika nomor pelanggan ada. Direct-share Android menggunakan FileProvider cache receipts/, tidak exported, izin URI sementara.
 
-Kedua jenis bon menampilkan seluruh baris layanan, kuantitas/subtotal dan estimasi kecil di masing-masing layanan, pembayaran diterima/sisa tagihan, serta penanda baris yang sudah diambil. QR tetap mengidentifikasi satu transaksi.
+Default kedua jenis bon mengikuti pilihan: outlet, QR dan nama pelanggan, nomor transaksi langsung tanpa label tambahan, Masuk, Est. Akhir, detail seluruh layanan, Total serta status pembayaran di bawahnya. Detail layanan tetap memuat kuantitas/harga satuan/subtotal, Express yang sudah termasuk harga dan estimasi masing-masing layanan. QR tetap mengidentifikasi satu transaksi. Telepon, waktu cetak, status layanan, catatan, dibayar/sisa/metode serta pesan penutup dapat diaktifkan melalui Pengaturan Pencetakan. Semua nominal dan estimasi memakai entitas transaksi dari Laravel; pengaturan hanya mengatur tampilannya.
 
-Layout saat ini: QR di kiri, identitas pelanggan di kanan, lalu invoice/rincian. Printer mengirim satu baris feed akhir dan perintah potong langsung; tidak memakai `cut()` pustaka yang menyisipkan lima baris kosong. Margin kepala cetak/cutter tetap perlu diuji fisik. Tombol Cetak Bon berada di daftar konten Detail Transaksi dan tidak lagi mengambang di atas Pengambilan/Pembayaran. Tahap perbaikan 20 November tidak mengubah byte/desain printer lagi.
+Layout: QR kotak di kiri; nama pelanggan tebal di kanan, diikuti nomor transaksi dengan huruf lebih kecil dan tidak tebal. Nomor tidak diulang di bawah QR. Cetak 58 mm membagi kode panjang pada pemisahnya bila diperlukan; nilai invoice serta payload QR tetap asli. QR menjadi tengah jika seluruh identitas dimatikan. Tanpa QR, urutan teks tetap nama → nomor → telepon yang dipilih. Footer tetap tiga baris feed normal sebelum potong, tanpa menambah spasi atas atau lima baris tersembunyi dari cut(). Margin fisik perlu diuji. Bon Pelanggan menyediakan print/WhatsApp; Penanda Barang mencetak internal dengan judul tersendiri. Keduanya memakai pilihan masing-masing dan invoice QR sama; tombol berada dalam konten Detail Transaksi.
 
 Batas:
 
@@ -293,7 +295,7 @@ Migrasi maju 2026_10_10_000006 sudah diterapkan pada Laragon setelah pemeriksaan
 
 - Backend normal dan regresi terbaru (20 November): 107/107 lulus, 836 assertions pada SQLite di memori; termasuk status legacy/manual parsial, batas estimasi/late, konsistensi kartu Owner/Kasir, pembayaran/pengambilan, audit, enkripsi dan isolasi Owner.
 - Audit tambahan: 13/13 lulus, 105 assertions; sebelumnya 9 gagal.
-- Flutter terbaru (20 November): 213 tes lulus, termasuk 12 regresi audit tidak valid/retry/WIB/refresh, kegagalan nominal/grafik periode dan notifikasi validasi atas. Regresi rekening/QRIS, pembayaran/pengambilan, popup/Back/scanner, printer/bon, login dan filter Laporan tetap lulus tanpa API/perangkat nyata.
+- Flutter terbaru (21 November): 248 tes lulus. Nomor transaksi berada di bawah nama dengan huruf lebih kecil, tanpa mengubah pola QR. Dua tombol mengirim jenis cetakan dan pengaturan berbeda; tab menyimpan draft terpisah; preferensi lama dan batas owner tetap terjaga. Footer tiga baris diuji pada 58/80 mm, kegagalan cetak melepas kunci, serta penutupan halaman saat cetak tidak memakai ref widget yang sudah dibuang. Regresi audit, QRIS/rekening, pembayaran/pengambilan, popup/Back/scanner, login dan Laporan tetap lulus tanpa API/perangkat nyata. Hasil cetak fisik masih perlu dicoba pada printer pengguna.
 - Regresi daftar Pengambilan memeriksa pembayaran penuh/sebagian, pengambilan lunas/sebagian, kegagalan API, Back/pembatalan modal, pencarian yang dipertahankan, pull refresh kosong/pendek/error, respons pagination terlambat serta masuk dari detail/rute QR. Tidak mengubah Laravel/database pada tahap navigasi; tetap menggunakan repository dan endpoint produksi yang sudah ada, tetapi tes baru memakai repository tiruan.
 - Laravel: 3 regresi pembayaran/pengambilan bertahap/idempotensi dan penolakan akses owner lain diulang 11 Oktober; 35 assertions lulus memakai SQLite di memori, tanpa database Laragon. Tidak mengubah kode backend pada tahap autofill ini.
 - Dart lib/test terbaru (20 November): 0 error, 6 warning anotasi model auth; lint/hint gaya masih ada. Painter grafik mati, blok pelanggan lama yang dikomentari, cast/default switch berlebih dan konfigurasi analyzer dibersihkan. Bukan pernyataan seluruh proyek bebas masalah. Keyboard Android/iOS fisik dan E2E hosting belum diuji; tidak build Gradle/APK atau mengunduh dependensi.

@@ -64,6 +64,14 @@ Map<String, dynamic> _objectPayload(dynamic data) =>
         : <String, dynamic>{};
 String _message(DioException error) {
   final data = error.response?.data;
+  if (data is Map<String, dynamic>) {
+    final errors = data['errors'];
+    final phoneErrors = errors is Map ? errors['phone'] : null;
+    if (phoneErrors is List && phoneErrors.isNotEmpty) {
+      final message = phoneErrors.first?.toString().trim();
+      if (message != null && message.isNotEmpty) return message;
+    }
+  }
   return data is Map<String, dynamic>
       ? (data['message']?.toString() ?? 'Permintaan pelanggan gagal.')
       : 'Permintaan pelanggan gagal.';

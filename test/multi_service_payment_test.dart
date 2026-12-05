@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:convert';
 import 'dart:typed_data';
+import 'package:laundry_management_system/features/printing/domain/entities/receipt_preferences.dart';
 
 import 'package:dio/dio.dart';
 import 'package:flutter/material.dart';
@@ -407,6 +408,7 @@ void main() {
         home: Scaffold(
             body: SingleChildScrollView(
                 child: ReceiptImage(
+                    receiptPreferences: ReceiptPreferences.all,
                     transaction:
                         TransactionModel.fromJson(_payload()).toEntity(),
                     businessName: 'Fixture usaha',
@@ -428,7 +430,8 @@ void main() {
       'native receipt builds all services and estimates without connecting Bluetooth',
       () async {
     final bytes = await ThermalReceiptService()
-        .buildReceipt(TransactionModel.fromJson(_payload()).toEntity());
+        .buildReceipt(TransactionModel.fromJson(_payload()).toEntity(),
+            receiptPreferences: ReceiptPreferences.all);
     final receipt = String.fromCharCodes(bytes);
     expect(receipt, contains('Cuci cepat'));
     expect(receipt, contains('Setrika'));

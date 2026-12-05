@@ -18,6 +18,7 @@ import '../../../printing/presentation/providers/printing_providers.dart';
 import '../../domain/entities/laundry_settings.dart';
 import '../providers/settings_providers.dart';
 import 'payment_destinations_screen.dart';
+import 'print_settings_screen.dart';
 
 class SettingsScreen extends ConsumerWidget {
   const SettingsScreen({super.key});
@@ -274,6 +275,11 @@ class _SettingsFormState extends ConsumerState<_SettingsForm> {
         TopNotice.of(context)
             .showTopNotice(SnackBar(content: Text(error.message)));
       }
+    } catch (_) {
+      if (mounted) {
+        TopNotice.of(context).showTopNotice(const SnackBar(
+            content: Text('Pengaturan gagal disimpan. Coba lagi.')));
+      }
     }
   }
 
@@ -331,10 +337,17 @@ class _SettingsFormState extends ConsumerState<_SettingsForm> {
                   maxLines: 2,
                   decoration: const InputDecoration(labelText: 'Alamat')),
               const SizedBox(height: 24),
-              Align(
-                  alignment: Alignment.centerLeft,
-                  child: Text('Printer',
-                      style: Theme.of(context).textTheme.titleMedium)),
+              Row(children: [
+                Expanded(child: Text('Printer',
+                    style: Theme.of(context).textTheme.titleMedium)),
+                IconButton(
+                  tooltip: 'Atur pencetakan bon',
+                  icon: const Icon(Icons.edit_outlined),
+                  onPressed: () => Navigator.of(context).push(
+                      MaterialPageRoute<void>(
+                          builder: (_) => const PrintSettingsScreen())),
+                ),
+              ]),
               const SizedBox(height: 8),
               Card(
                 child: ListTile(
@@ -365,15 +378,8 @@ class _SettingsFormState extends ConsumerState<_SettingsForm> {
                 ),
               ),
               const SizedBox(height: 12),
-              DropdownButtonFormField<String>(
-                value: _paper,
-                decoration: const InputDecoration(labelText: 'Ukuran kertas'),
-                items: const [
-                  DropdownMenuItem(value: '58 mm', child: Text('58 mm')),
-                  DropdownMenuItem(value: '80 mm', child: Text('80 mm')),
-                ],
-                onChanged: (value) => setState(() => _paper = value!),
-              ),
+              Align(alignment: Alignment.centerLeft,
+                  child: Text('Kertas $_paper')),
               const SizedBox(height: 24),
               FilledButton(
                   onPressed: _save,
